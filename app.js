@@ -265,6 +265,10 @@
     }
   };
 
+  function emptySeries() {
+    return { probView: true, pi: [], absErr: [], piCiWidth: [], pDiff: [], conv: [] };
+  }
+
   const state = {
     params: { ...defaults },
     running: false,
@@ -275,7 +279,7 @@
     rng: Math.random,
     rafId: null,
     charts: { piChart: null, errorChart: null, ciWidthChart: null, pDiffChart: null, convChart: null },
-    series: { pi: [], absErr: [], piCiWidth: [], pDiff: [], conv: [] },
+    series: emptySeries(),
     chartStep: 50,
     lastChartSample: 0,
     lang: defaults.lang,
@@ -329,7 +333,6 @@
   const t = (key) => translations[state.lang][key] || key;
   const fmtNum = (v, digits = 6) => (Number.isFinite(v) ? Number(v).toFixed(digits) : '-');
   const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
-  const setStatus = (msg) => { dom.status.textContent = msg; };
   const experimentControls = [
     dom.tInput,
     dom.lInput,
@@ -348,6 +351,11 @@
     let p = d * tv * (0.3193815 + tv * (-0.3565638 + tv * (1.781478 + tv * (-1.821256 + tv * 1.330274))));
     p = 1 - p;
     return x < 0 ? 1 - p : p;
+  }
+
+  function setStatus(key) {
+    dom.status.dataset.i18n = key;
+    dom.status.textContent = t(key);
   }
 
   function applyLanguage() {
@@ -389,7 +397,7 @@
     dom.lInput.value = String(lClamped);
     dom.nInput.value = String(nClamped);
     dom.seedInput.value = seed === null ? '' : String(seed);
-    if (changed) setStatus(t('clamped'));
+    if (changed) setStatus('clamped');
 
     return {
       t: tClamped,
@@ -471,9 +479,7 @@
   }
 
   function updateChartTitles() {
-    const longNeedle = state.params.l > state.params.t;
-    const noIntersectionsYet = !longNeedle && state.K === 0;
-    const probView = longNeedle || noIntersectionsYet;
+    const { probView } = state.series;
     dom.piChartTitle.textContent = probView ? t('piChartTitleProb') : t('piChartTitle');
     dom.errorChartTitle.textContent = probView ? t('errorChartTitleProb') : t('errorChartTitle');
     dom.piChartNote.innerHTML = probView ? t('piChartNoteProb') : t('piChartNote');
@@ -502,9 +508,16 @@
   }
 
   function pushSeriesPoint(nVal, m) {
-    const longNeedle = state.params.l > state.params.t;
-    const yMain = longNeedle ? m.pHat : (m.piHat ?? m.pHat);
-    const yErr = longNeedle ? m.probAbsError : (m.absError ?? m.probAbsError);
+    const probView = m.piHat === null;
+    if (state.series.probView !== probView) {
+      // Earlier probability samples cannot be plotted or fitted as π estimates.
+      state.series.probView = probView;
+      state.series.pi = [];
+      state.series.absErr = [];
+      state.series.conv = [];
+    }
+    const yMain = probView ? m.pHat : m.piHat;
+    const yErr = probView ? m.probAbsError : m.absError;
     if (yMain !== null) state.series.pi.push({ x: nVal, y: yMain });
     if (yErr !== null) state.series.absErr.push({ x: nVal, y: yErr });
     if (m.piCiWidth !== null) state.series.piCiWidth.push({ x: nVal, y: m.piCiWidth });
@@ -600,9 +613,8 @@
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
     }
 
-    let throwData = null;
-    if (state.running && state.lastThrow) throwData = state.lastThrow;
-    else if (state.params.showSinglePreview && !state.running) {
+    let throwData = state.lastThrow;
+    if (!throwData && state.params.showSinglePreview && !state.running) {
       const previewRng = makeRng(state.params.seed === null ? null : state.params.seed + 777);
       throwData = buildNeedleRecord(simulateThrow(state.params.t, state.params.l, previewRng), previewRng);
     }
@@ -635,7 +647,21 @@
     experimentControls.forEach((control) => { control.disabled = state.running; });
   }
   function syncKeepNeedlesSwitch() { dom.keepNeedlesSwitch.checked = state.showNeedleTrail; }
-  function updateStepModeButton() { dom.stepModeBtn.textContent = state.stepMode ? t('stepModeOn') : t('stepModeOff'); if (!state.running) dom.stepExplain.textContent = state.stepMode ? t('stepIdle') : ''; }
+  function updateStepModeButton() {
+    dom.stepModeBtn.textContent = state.stepMode ? t('stepModeOn') : t('stepModeOff');
+    updateStepExplanation();
+  }
+
+  function updateStepExplanation() {
+    const { stepMode, running, lastThrow: th } = state;
+    let message = '';
+    if (stepMode && running && th) {
+      message = `${t('stepThrow')} ${state.N_done}: theta=${th.theta.toFixed(3)}, x=${th.x.toFixed(3)}, intersect=${th.intersect}`;
+    } else if (stepMode && !running && !th) {
+      message = t('stepIdle');
+    }
+    dom.stepExplain.textContent = message;
+  }
 
   function retainNeedleForVisualization(needle) {
     if (!state.showNeedleTrail) return;
@@ -671,12 +697,13 @@
 
   function runAnimated() {
     state.running = true; state.paused = false; state.lastStepTs = 0;
-    setRunButtons(); setStatus(t('runAnimated'));
+    setRunButtons(); setStatus('runAnimated'); updateStepExplanation();
     const tick = (ts) => {
       if (!state.running || state.paused) return;
       const remaining = state.params.N - state.N_done;
       if (remaining <= 0) {
-        sampleChartsIfNeeded(true); refreshOutputs(); stopSimulation(); drawVisualization(); setStatus(t('doneAnimated')); dom.stepExplain.textContent = ''; return;
+        sampleChartsIfNeeded(true); refreshOutputs(); stopSimulation(); drawVisualization();
+        setStatus('doneAnimated'); updateStepExplanation(); return;
       }
 
       let chunk = Math.max(130, Math.ceil(state.params.N / targetAnimationFrames));
@@ -690,8 +717,8 @@
       for (let i = 0; i < chunk; i += 1) {
         const th = buildNeedleRecord(simulateThrow(state.params.t, state.params.l, state.rng), state.rng);
         state.N_done += 1; if (th.intersect) state.K += 1; state.lastThrow = th; retainNeedleForVisualization(th);
-        if (state.stepMode) dom.stepExplain.textContent = `${t('stepThrow')} ${state.N_done}: theta=${th.theta.toFixed(3)}, x=${th.x.toFixed(3)}, intersect=${th.intersect}`;
       }
+      if (state.stepMode) updateStepExplanation();
       sampleChartsIfNeeded(false); refreshOutputs(); drawVisualization(); state.rafId = requestAnimationFrame(tick);
     };
     state.rafId = requestAnimationFrame(tick);
@@ -700,8 +727,8 @@
   function resetForNewRun() {
     stopSimulation();
     state.N_done = 0; state.K = 0; state.lastThrow = null; state.lastStepTs = 0; state.needleTrail = []; state.needleTrailCursor = 0; state.lastChartSample = 0;
-    state.series.pi = []; state.series.absErr = []; state.series.piCiWidth = []; state.series.pDiff = []; state.series.conv = [];
-    updateCharts(); refreshOutputs();
+    state.series = emptySeries();
+    updateCharts(); refreshOutputs(); updateStepExplanation();
   }
 
   function makeLineChart(canvasId, color, labelKey, yAxisKey) {
@@ -767,12 +794,12 @@
   function onPauseResume() {
     if (!state.running) return;
     state.paused = !state.paused; setRunButtons();
-    if (state.paused) { if (state.rafId !== null) cancelAnimationFrame(state.rafId); state.rafId = null; setStatus(t('paused')); }
-    else { setStatus(t('resumed')); runAnimated(); }
+    if (state.paused) { if (state.rafId !== null) cancelAnimationFrame(state.rafId); state.rafId = null; setStatus('paused'); }
+    else { setStatus('resumed'); runAnimated(); }
   }
-  function onReset() { setStatus(t('resetDone')); state.params = parseAndClampInputs(); configureChartDensity(); state.rng = makeRng(state.params.seed); resetForNewRun(); drawVisualization(); }
+  function onReset() { setStatus('resetDone'); state.params = parseAndClampInputs(); configureChartDensity(); state.rng = makeRng(state.params.seed); resetForNewRun(); drawVisualization(); }
   function onExperimentConfigChange() {
-    setStatus(t('resetDone'));
+    setStatus('resetDone');
     state.params = parseAndClampInputs();
     configureChartDensity();
     state.rng = makeRng(state.params.seed);
@@ -799,7 +826,6 @@
         // Keep the selected language for this page when storage is disabled.
       }
       applyLanguage();
-      setStatus(t('ready'));
     });
     [dom.tInput, dom.lInput, dom.nInput, dom.seedInput, dom.extendedToggle].forEach((el) => {
       el.addEventListener('change', onExperimentConfigChange);
@@ -826,7 +852,7 @@
     refreshOutputs();
     drawVisualization();
     updateStepModeButton();
-    setStatus(t('ready'));
+    setStatus('ready');
   }
 
   init();
