@@ -27,3 +27,7 @@ Choose a seed, record the length, spacing and throw count, then restart with the
 Open [index.html](index.html) directly in a browser. Chart.js is [vendored locally](vendor/README.md). With Playwright and Chromium available, run `node --test tests/*.test.cjs`.
 
 [MIT license](LICENSE) · [Privacy and terms](legal.html)
+
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.
