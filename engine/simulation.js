@@ -11,7 +11,7 @@ function createSimulator(code) {
   function load() {
     if (!code) return null;
     try {
-      const bytes = Uint8Array.from(atob(code), c => c.charCodeAt(0));
+      const bytes = Uint8Array.fromBase64?.(code) ?? Uint8Array.from(atob(code), c => c.charCodeAt(0));
       const module = new WebAssembly.Module(bytes);
       const instance = new WebAssembly.Instance(module, {
         env: { sine: Math.sin, random: Math.random, needle: record }

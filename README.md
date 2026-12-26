@@ -35,6 +35,7 @@ With Blood 0.0.23, Clang with the wasm32 target, `wasm-ld` and Node.js on your p
 ```sh
 cd engine
 blood test --engine vm
+blood test --engine vm --fuzz 256 -k "a batch"
 blood check
 blood lint
 cd ..
