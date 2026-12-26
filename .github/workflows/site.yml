@@ -60,7 +60,7 @@ jobs:
           export BLOOD_CC="$llvm/clang" BLOOD_WASM_LD="$llvm/wasm-ld" BLOOD_CPU=generic
           cd engine
           blood build --emit cdylib --target wasm32 --release -o blood.wasm
-          git diff --exit-code -- blood.wasm
+          git show HEAD:engine/blood.wasm | cmp - blood.wasm
 
   deploy:
     needs: [verify, blood]
