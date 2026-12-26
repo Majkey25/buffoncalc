@@ -12,4 +12,4 @@ Downloaded and hash recorded on 17 November 2026. Keep license notices when chan
 
 # Blood 0.0.23
 
-[Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.23) supplies the runtime in the compiled [simulation](../engine/wasm.js). Its MIT license is in [Blood-LICENSE.txt](Blood-LICENSE.txt).
+[Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.23) supplies the runtime in the compiled [simulation](../engine/blood.wasm). Its MIT license is in [Blood-LICENSE.txt](Blood-LICENSE.txt).

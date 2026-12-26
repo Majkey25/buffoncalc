@@ -9,7 +9,7 @@ test('a completed run keeps the recorded throw instead of drawing the preview', 
   t.after(() => browser.close());
   const page = await browser.newPage();
   // Seed 1 produces a hit, but its single-throw preview misses.
-  await page.goto(new URL('../index.html?t=10&l=7&N=1&seed=1', pathToFileURL(__filename)).href);
+  await page.goto(new URL('../dist/index.html?t=10&l=7&N=1&seed=1', pathToFileURL(__filename)).href);
   const canvas = page.locator('#throwCanvas');
   await canvas.evaluate(element => {
     const ctx = element.getContext('2d');

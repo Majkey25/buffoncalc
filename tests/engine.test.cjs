@@ -1,123 +1,88 @@
 const assert = require('node:assert/strict');
+const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const test = require('node:test');
-const vm = require('node:vm');
+const { chromium } = require('playwright');
+const { pathToFileURL } = require('node:url');
 
-const source = name => fs.readFileSync(path.join(__dirname, '..', 'engine', name), 'utf8');
-
-function engine({ blocked = false, random = Math.random, trap = false } = {}) {
-  let calls = 0, loads = 0;
-  const context = vm.createContext({
-    atob,
-    Math: { sin: Math.sin, PI: Math.PI, imul: Math.imul, random },
-    WebAssembly: blocked ? undefined : {
-      Module: WebAssembly.Module,
-      Instance: class {
-        constructor(module, imports) {
-          loads++;
-          const wasm = new WebAssembly.Instance(module, imports).exports;
-          this.exports = { ...wasm, simulate_seeded(...args) {
-            calls++;
-            const result = wasm.simulate_seeded(...args);
-            if (trap) throw new WebAssembly.RuntimeError('test trap');
-            return result;
-          } };
-        }
-      }
-    }
+for (const name of ['rust', 'blood']) {
+  test(name + ' batches preserve seeded counts, including the two drawing coordinates', () => {
+    const bytes = fs.readFileSync(path.join(__dirname, '../engine', name + '.wasm'));
+    const { crossings } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+      env: { host_sin: Math.sin },
+    }).exports;
+    // Values captured with the original JavaScript simulation.
+    assert.equal(crossings(42, 50000, 10, 7), 22241);
+    assert.equal(crossings(42, 1000000, 10, 7), 446613);
+    assert.equal(crossings(5, 2, 10, 5), 0);
+    assert.equal(crossings(5, 4, 10, 5), 2);
+    assert.equal(crossings(0, 0, 10, 7), 0);
+    // At this boundary Blood's standalone sine used to miss the first crossing.
+    assert.equal(crossings(10, 1, 10, 12.93481261134047), 1);
   });
-  vm.runInContext(source('wasm.js'), context);
-  const run = vm.runInContext(source('simulation.js') + '\ncreateSimulator(buffonWasm)', context);
-  return { batch: (...args) => structuredClone(run(...args)), calls: () => calls, loads: () => loads };
 }
 
-test('Blood matches the original JS sequence including negative seeds and trail draws', () => {
-  const blood = engine(), js = engine({ blocked: true });
-  for (const seed of [0, 1, -3, 2147483647, -2147483648]) {
-    for (const l of [0.0001, 7, 10, 23, Number.MAX_SAFE_INTEGER]) {
-      const params = { t: 10, l, seed };
-      const all = js.batch(params, 0, 5123, 5123);
-      let start = 0, hits = 0;
-      for (const count of [1, 5, 130, 4977, 10]) {
-        const batch = blood.batch(params, start, count, 250);
-        hits += batch.hits;
-        const end = start + count;
-        assert.deepEqual(batch.needles, all.needles.slice(Math.max(start, end - 250), end));
-        start = end;
-      }
-      assert.equal(hits, all.hits);
+test('fast mode preserves charts, counts, last throw and fallback without WebAssembly', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const url = pathToFileURL(path.resolve(__dirname, '../dist/index.html'));
+  async function run(engine, fast, length, trail) {
+    await page.goto(url.href + '?N=3001&t=10&l=' + length + '&seed=-21&engine=' + engine + '&fast=' + fast);
+    if (trail) await page.check('#keepNeedlesSwitch');
+    await page.click('#startBtn');
+    await page.waitForSelector('#startBtn:enabled');
+    return page.evaluate(() => ({
+      hits: document.querySelector('#outK').textContent,
+      results: document.querySelector('.results-section').innerText,
+      canvas: document.querySelector('#throwCanvas').toDataURL(),
+      charts: Object.values(Chart.instances).map(chart => chart.data.datasets[0].data),
+    }));
+  }
+  for (const [length, trail] of [[7, false], [14, false], [3, true]]) {
+    const expected = await run('ts', 0, length, trail);
+    assert.ok(Number(expected.hits) > 0);
+    for (const engine of ['rust', 'blood', 'ts']) {
+      assert.deepEqual(await run(engine, 1, length, trail), expected);
     }
   }
-  assert.equal(blood.calls(), 125);
+  const expected = await run('ts', 1, 7, false);
+  await page.addInitScript(() => { window.WebAssembly = undefined; });
+  assert.deepEqual(await run('rust', 1, 7, false), expected);
+  assert.deepEqual(await run('blood', 1, 7, false), expected);
 });
 
-test('the previous one-million-throw limit has an exact seeded reference', () => {
-  const blood = engine();
-  const result = blood.batch({ t: 10, l: 7, seed: 5 }, 0, 1_000_000, 1);
-  assert.deepEqual(result, { hits: 445399, needles: [{
-    theta: 0.07249556190257217, x: 0.6491654610726982, intersect: false,
-    sideRand: 0.11569383088499308, cxRand: 0.16260480973869562
-  }] });
-  assert.equal(blood.calls(), 1);
-});
-
-test('unseeded trials call Math.random four times per throw and include equality', () => {
-  const draws = [0, 0, .1, .2, 0, .01, .3, .4];
-  const simulator = engine({ random: () => draws.shift() });
-  assert.deepEqual(simulator.batch({ t: 10, l: 10, seed: null }, 0, 2, 1), { hits: 1, needles: [{
-    theta: 0, x: .05, intersect: false, sideRand: .3, cxRand: .4
-  }] });
-  assert.equal(draws.length, 0);
-  assert.equal(simulator.loads(), 0);
-  simulator.batch({ t: 10, l: 10, seed: 0 }, 0, 1, 1);
-  assert.equal(simulator.calls(), 1);
-});
-
-test('a trap discards partial output and resumes the seeded sequence in JS', () => {
-  const trapped = engine({ trap: true }), blood = engine();
-  for (const start of [49_500_000, 49_750_000]) {
-    const args = [{ t: 7, l: 10, seed: -88 }, start, 250_000, 250];
-    assert.deepEqual(trapped.batch(...args), blood.batch(...args));
-  }
-  assert.equal(trapped.calls(), 1);
-  assert.equal(blood.calls(), 2);
-});
-
-test('large runs keep the same results across worker and JS batch sizes', () => {
-  const context = vm.createContext({ atob, WorkerGlobalScope: class {}, postMessage: reply => replies.push(reply) });
-  const replies = [];
-  vm.runInContext(source('simulation.js'), context);
-  const code = vm.runInContext(source('wasm.js') + '\nbuffonWasm', context);
-  context.onmessage({ data: code });
-  const params = { t: 10, l: 5, seed: 5 };
-  for (let start = 0; start < 2_000_000; start += 250_000) {
-    context.onmessage({ data: { params, start, count: 250_000, keep: 1 } });
-  }
-  assert.equal(replies.length, 8);
-  const js = engine({ blocked: true }).batch(params, 0, 2_000_000, 1);
-  assert.equal(js.hits, 636019);
-  assert.equal(replies.reduce((sum, reply) => sum + reply.hits, 0), js.hits);
-  assert.deepEqual(structuredClone(replies.at(-1).needles), js.needles);
-});
-
-test('the unseeded worker consumes all four draws even for hidden needles', () => {
-  const replies = [];
-  const context = vm.createContext({ WorkerGlobalScope: class {}, postMessage: reply => replies.push(reply) });
-  vm.runInContext(`
-    let draws = 0;
-    const stream = [0, 0, .1, .2, 0, .1, .3, .4];
-    Math.random = () => stream[draws++ % stream.length];
-  `, context);
-  vm.runInContext(source('simulation.js'), context);
-  context.onmessage({ data: null });
-  const params = { t: 10, l: 7, seed: null };
-  for (const [start, count] of [[0, 250_000], [250_000, 1]]) {
-    context.onmessage({ data: { params, start, count, keep: 1 } });
-  }
-  assert.equal(vm.runInContext('draws', context), 1_000_004);
-  assert.deepEqual(structuredClone(replies), [
-    { count: 250_000, hits: 125_000, needles: [{ theta: 0, x: .5, intersect: false, sideRand: .3, cxRand: .4 }] },
-    { count: 1, hits: 1, needles: [{ theta: 0, x: 0, intersect: true, sideRand: .1, cxRand: .2 }] }
-  ]);
+test('a hosted Blood run ignores an in-flight reply on pause and resumes at the same seed', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const dist = path.resolve(__dirname, '../dist');
+  await page.context().route('https://buffon.test/**', route => {
+    const file = path.resolve(dist, '.' + new URL(route.request().url()).pathname);
+    if (!file.startsWith(dist + path.sep)) return route.abort();
+    return route.fulfill({ path: file });
+  });
+  await page.addInitScript(() => {
+    window.replies = 0;
+    window.stops = 0;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        // Pause before the app processes the first reply.
+        this.addEventListener('message', () => {
+          if (++window.replies === 1) document.querySelector('#pauseBtn').click();
+        });
+      }
+      terminate() { window.stops++; super.terminate(); }
+    };
+  });
+  await page.goto('https://buffon.test/index.html?N=2000000&t=10&l=7&seed=5&engine=blood&fast=1');
+  await page.check('#keepNeedlesSwitch');
+  await page.click('#startBtn');
+  await page.waitForFunction(() => window.stops === 1);
+  assert.equal(await page.textContent('#outK'), '0');
+  await page.click('#pauseBtn');
+  await page.waitForSelector('#startBtn:enabled');
+  assert.equal(await page.textContent('#outK'), '890451');
+  assert.deepEqual(await page.evaluate(() => [window.replies, window.stops]), [11, 2]);
 });

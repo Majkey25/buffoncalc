@@ -1,0 +1,41 @@
+namespace buffon
+
+// Use the browser's Math.sin so even throws exactly on a line agree with JS.
+pub extern service Browser {
+  fn sine(angle: f64) -> f64 = "host_sin"
+}
+
+priv type Hit = u32 where self <= 1
+
+@overflow(wrap)
+priv fn advance(mut state: u32, draws: u32) {
+  state += draws * 0x6d2b79f5
+}
+
+priv fn skip_position(mut state: u32) {
+  advance(mut state, 2)
+}
+
+@overflow(wrap)
+priv fn mulberry32(mut state: u32) -> f64 {
+  advance(mut state, 1)
+  let x = state
+  x = (x ^ (x >> 15)) * (x | 1)
+  x ^= x + ((x ^ (x >> 7)) * (x | 61))
+  (x ^ (x >> 14)).to_f64() / 4294967296.0
+}
+
+@export("crossings")
+pub fn crossings(seed: u32, count: u32, t: f64, l: f64) -> u32 needs { Browser } {
+  let state = seed
+  let hits: u32 = 0
+  for i: u32 in 0..count {
+    let theta = mulberry32(mut state) * 1.5707963267948966
+    let x = mulberry32(mut state) * (t / 2.0)
+    let hit: Hit = if x <= (l / 2.0) * Browser.sine(theta) { 1 } else { 0 }
+    hits += hit
+    // Drawing consumes two more draws, even on a miss.
+    skip_position(mut state)
+  }
+  hits
+}

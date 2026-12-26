@@ -10,7 +10,7 @@ Search existing issues and PRs. For a small fix, fork the repository, branch fro
 
 Start with the [README](README.md) for the applicable setup and distribution. Test the changed behavior and check one nearby case that should stay the same. Add a regression test when practical.
 
-With the README’s Playwright and Chromium prerequisites, run `node --test tests/*.test.cjs`. Use a small synthetic trial and verify how the crossing count and chart respond when the experiment resets.
+With the README’s Playwright and Chromium prerequisites, run `npm test`. Use a small synthetic trial and verify how the crossing count and chart respond when the experiment resets.
 
 ## What to put in the PR
 

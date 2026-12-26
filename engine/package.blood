@@ -1,7 +1,12 @@
 Package {
-  name: "buffon",
-  ffi: Ffi {
-    symbols: ["simulate_seeded", "sine", "needle"],
-    common: Link { ld_flags: ["--allow-undefined"] },
-  },
+    name: "buffon"
+    src: "."
+    entry: "buffon.crossings"
+    deps: []
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: ["crossings", "host_sin"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
 }
