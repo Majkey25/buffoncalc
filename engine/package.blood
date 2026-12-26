@@ -5,5 +5,8 @@ Package {
     deps: []
     caps: []
     test_caps: []
-    ffi: Ffi { symbols: ["crossings"] }
+    ffi: Ffi {
+        symbols: ["crossings", "host_sin"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
 }

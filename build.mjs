@@ -7,8 +7,8 @@ for (const name of ['index.html', 'legal.html', 'styles.css', 'vendor']) {
 }
 // A self-contained classic script also works when opening dist/index.html offline.
 await build({
-  entryPoints: ['src/app.ts'],
-  outfile: 'dist/app.js',
+  entryPoints: ['src/app.ts', 'src/worker.ts'],
+  outdir: 'dist',
   bundle: true,
   minify: true,
   loader: { '.wasm': 'binary' },

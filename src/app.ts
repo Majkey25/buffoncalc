@@ -1,6 +1,8 @@
 import { createRoot, createSignal, createMemo, createEffect } from 'solid-js';
 import { translations } from './messages';
-import { advanceSeed, loadCounter } from './engine';
+import { createSimulator, type FrameResult, type Needle } from './engine';
+import rust from '../engine/rust.wasm';
+import blood from '../engine/blood.wasm';
 import type { Chart as LineChart } from 'chart.js';
 
 declare const Chart: typeof import('chart.js');
@@ -8,12 +10,12 @@ type Point = { x: number; y: number };
 type Plot = LineChart<'line', Point[]>;
 type Language = keyof typeof translations;
 type Message = keyof typeof translations.cs;
-type Throw = { theta: number; x: number; intersect: boolean };
-type Needle = Throw & { sideRand: number; cxRand: number };
 type Params = { t: number; l: number; N: number; seed: number | null;
   showSinglePreview: boolean; useExtendedFormula: boolean };
 const query = new URLSearchParams(location.search);
-const counter = loadCounter(query.get('engine'));
+const engine = query.get('engine');
+const moduleBytes = engine === 'ts' ? undefined : engine === 'blood' ? blood : rust;
+const simulate = createSimulator(moduleBytes);
 const fast = query.get('fast') === '1';
 
 // Preserve original whole-pixel chart sizes after Chart.js changed retinaScale.
@@ -65,7 +67,6 @@ const state = {
   N_done: 0,
   K: 0,
   lastThrow: null as Needle | null,
-  rng: Math.random,
   rafId: null as number | null,
   charts: {} as Record<string, Plot>,
   series: emptySeries(),
@@ -76,8 +77,7 @@ const state = {
   stepMode: false,
   stepDelayMs: 550,
   lastStepTs: 0,
-  needleTrail: [] as Needle[],
-  needleTrailCursor: 0
+  needleTrail: [] as Needle[]
 };
 
 const dom = {
@@ -172,7 +172,7 @@ function parseAndClampInputs() {
   let nVal = Math.trunc(Number.parseFloat(dom.nInput.value)); if (!Number.isFinite(nVal)) nVal = defaults.N;
   const tClamped = clamp(tVal, 0.0001, Number.MAX_SAFE_INTEGER);
   const lClamped = clamp(lVal, 0.0001, Number.MAX_SAFE_INTEGER);
-  const nClamped = clamp(nVal, 1, 1000000);
+  const nClamped = clamp(nVal, 1, Number(dom.nInput.max));
   if (tVal !== tClamped || lVal !== lClamped || nVal !== nClamped) changed = true;
 
   let seed = null;
@@ -202,25 +202,6 @@ function computeTheoryProbability(tVal: number, lVal: number, useExtendedFormula
   if (!useExtendedFormula) return null;
   const r = lVal / tVal;
   return clamp((2 / Math.PI) * (r - Math.sqrt(r * r - 1) + Math.acos(tVal / lVal)), 0, 1);
-}
-
-function mulberry32(seed: number) {
-  let a = seed >>> 0;
-  return function rand() {
-    a += 0x6D2B79F5;
-    let x = a;
-    x = Math.imul(x ^ (x >>> 15), x | 1);
-    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const makeRng = (seed: number | null) => (seed === null ? Math.random : mulberry32(seed));
-
-function simulateThrow(tVal: number, lVal: number, rand: () => number) {
-  const theta = rand() * (Math.PI / 2);
-  const x = rand() * (tVal / 2);
-  return { theta, x, intersect: x <= (lVal / 2) * Math.sin(theta) };
 }
 
 function computeMetrics() {
@@ -399,7 +380,6 @@ function resizeCanvasForDpr(canvas: HTMLCanvasElement) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
 
-function buildNeedleRecord(throwData: Throw, rand: () => number) { return { ...throwData, sideRand: rand(), cxRand: rand() }; }
 
 function buildNeedleEndpoints(throwData: Needle, params: Params, w: number, h: number) {
   const spacing = Math.max(38, h / 4.4);
@@ -433,8 +413,9 @@ function drawVisualization() {
 
   let throwData = state.lastThrow;
   if (!throwData && state.params.showSinglePreview && !state.running) {
-    const previewRng = makeRng(state.params.seed === null ? null : state.params.seed + 777);
-    throwData = buildNeedleRecord(simulateThrow(state.params.t, state.params.l, previewRng), previewRng);
+    const { t, l, seed } = state.params;
+    throwData = simulate({ t, l, seed: seed === null ? null : seed + 777,
+      start: 0, end: 1, chunk: 1, keep: 1 }).needles[0];
   }
 
   if (!throwData) {
@@ -458,16 +439,6 @@ function drawVisualization() {
   ctx.fillText(throwData.intersect ? t('lastThrowHit') : t('lastThrowMiss'), 16, h - 14);
 }
 
-function retainNeedleForVisualization(needle: Needle) {
-  if (!state.showNeedleTrail) return;
-  if (state.needleTrail.length < maxVisualNeedles) {
-    state.needleTrail.push(needle);
-    return;
-  }
-  state.needleTrail[state.needleTrailCursor] = needle;
-  state.needleTrailCursor = (state.needleTrailCursor + 1) % maxVisualNeedles;
-}
-
 function sampleChartsIfNeeded(force = false) {
   const sampleDue = state.N_done - state.lastChartSample >= state.chartStep;
   if ((force || sampleDue || state.N_done === state.params.N) && state.lastChartSample !== state.N_done) {
@@ -485,34 +456,46 @@ function configureChartDensity() {
   else state.chartStep = 50;
 }
 
-function stopSimulation() {
+let worker: Worker | undefined;
+
+function cancelFrame() {
+  worker?.terminate();
+  worker = undefined;
   if (state.rafId !== null) { cancelAnimationFrame(state.rafId); state.rafId = null; }
-  state.running = false; state.paused = false; setRunning(false); setPaused(false);
 }
 
-function advance(chunk: number) {
-  const { seed, t, l } = state.params;
-  // The final throw and the optional trail need the exact original drawing coordinates.
-  if (counter && seed !== null && chunk > 1 && !state.showNeedleTrail) {
-    const hidden = chunk - 1;
-    state.K += counter(advanceSeed(seed, state.N_done), hidden, t, l);
-    state.N_done += hidden;
-    state.rng = makeRng(advanceSeed(seed, state.N_done));
-    chunk = 1;
-  }
-  for (let i = 0; i < chunk; i++) {
-    const th = buildNeedleRecord(simulateThrow(t, l, state.rng), state.rng);
-    state.N_done++;
-    if (th.intersect) state.K++;
-    state.lastThrow = th;
-    retainNeedleForVisualization(th);
-  }
+function stopSimulation() {
+  cancelFrame();
+  state.running = false; state.paused = false; setRunning(false); setPaused(false);
 }
 
 function runAnimated() {
   state.running = true; state.paused = false; state.lastStepTs = 0;
   setRunning(true); setPaused(false); setStatus('runAnimated');
+  const { seed, t, l, N } = state.params;
+  const grouped = fast && !state.stepMode;
+  function finish({ samples, needles }: FrameResult) {
+    for (const { count, hits } of samples) {
+      state.N_done += count;
+      state.K += hits;
+      sampleChartsIfNeeded(false);
+    }
+    state.lastThrow = needles[needles.length - 1];
+    if (state.showNeedleTrail) {
+      // Keep the original ring positions so overlapping needles paint in the same order.
+      const first = state.N_done - needles.length;
+      for (let i = 0; i < needles.length; i++) {
+        state.needleTrail[(first + i) % maxVisualNeedles] = needles[i];
+      }
+    }
+    if (grouped) updateCharts();
+    refreshOutputs();
+    drawVisualization();
+    state.rafId = requestAnimationFrame(tick);
+  }
+
   const tick = (ts: number) => {
+    state.rafId = null;
     if (!state.running || state.paused) return;
     const remaining = state.params.N - state.N_done;
     if (remaining <= 0) {
@@ -527,23 +510,38 @@ function runAnimated() {
       state.lastStepTs = ts; chunk = 1;
     }
 
-    // In fast mode retain identical chart samples but paint fewer intermediate frames.
-    const batches = fast && !state.stepMode ? 20 : 1;
-    for (let i = 0; i < batches && state.N_done < state.params.N; i++) {
-      advance(Math.min(state.params.N - state.N_done, chunk));
-      sampleChartsIfNeeded(false);
-    }
-    if (batches > 1) updateCharts();
-    refreshOutputs();
-    drawVisualization();
-    state.rafId = requestAnimationFrame(tick);
+    // Bound main-thread work when a local file or a sandbox cannot start a worker.
+    const batches = grouped ? (worker ? 20 : Math.min(20, Math.floor(250_000 / chunk))) : 1;
+    const start = state.N_done;
+    const frame = { t, l, seed, start, end: Math.min(N, start + chunk * batches),
+      chunk, keep: state.showNeedleTrail ? maxVisualNeedles : 1 };
+    if (worker) worker.postMessage(frame);
+    else finish(simulate(frame));
   };
+  if (N > 1_000_000 && !state.stepMode && location.protocol !== 'file:' && typeof Worker === 'function') {
+    try {
+      const active = new Worker('worker.js');
+      worker = active;
+      active.onmessage = ({ data }: MessageEvent<FrameResult>) => {
+        if (worker === active) finish(data);
+      };
+      active.onerror = event => {
+        if (worker !== active) return;
+        event.preventDefault();
+        cancelFrame();
+        state.rafId = requestAnimationFrame(tick);
+      };
+      active.postMessage(seed === null ? undefined : moduleBytes);
+    } catch {
+      cancelFrame();
+    }
+  }
   state.rafId = requestAnimationFrame(tick);
 }
 
 function resetForNewRun() {
   stopSimulation();
-  state.N_done = 0; state.K = 0; state.lastThrow = null; state.lastStepTs = 0; state.needleTrail = []; state.needleTrailCursor = 0; state.lastChartSample = 0;
+  state.N_done = 0; state.K = 0; state.lastThrow = null; state.lastStepTs = 0; state.needleTrail = []; state.lastChartSample = 0;
   state.series = emptySeries();
   updateCharts(); refreshOutputs();
 }
@@ -610,7 +608,6 @@ function prefillFromQuery() {
 function prepareExperiment() {
   state.params = parseAndClampInputs();
   configureChartDensity();
-  state.rng = makeRng(state.params.seed);
   resetForNewRun();
   drawVisualization();
 }
@@ -622,7 +619,7 @@ function onStart() {
 function onPauseResume() {
   if (!state.running) return;
   state.paused = !state.paused; setPaused(state.paused);
-  if (state.paused) { if (state.rafId !== null) cancelAnimationFrame(state.rafId); state.rafId = null; setStatus('paused'); }
+  if (state.paused) { cancelFrame(); setStatus('paused'); }
   else { setStatus('resumed'); runAnimated(); }
 }
 function onReset() { setStatus('resetDone'); prepareExperiment(); }
@@ -656,7 +653,6 @@ function bindEvents() {
 prefillFromQuery();
 state.params = parseAndClampInputs();
 configureChartDensity();
-state.rng = makeRng(state.params.seed);
 initCharts();
 try { state.lang = localStorage.getItem('lang') === 'en' ? 'en' : 'cs'; } catch { /* Storage is optional. */ }
 bindEvents();

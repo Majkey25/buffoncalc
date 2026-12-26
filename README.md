@@ -24,12 +24,15 @@ The crossing test is `x <= (l / 2) * sin(theta)`. The canvas shows individual th
 
 Choose a seed, record the length, spacing and throw count, then restart with the same settings. Compare the final counts. Switch between Czech and English to read the explanations in either language.
 
-Try [one million throws in fast mode](https://majkey25.github.io/buffoncalc/?N=1000000&seed=42&fast=1).
-The optional `fast=1` parameter groups 20 chart samples per animation frame.
-Step mode still shows each throw. Use `engine=ts` or `engine=blood` to compare
-the TypeScript and experimental Blood counters with the default Rust counter.
-An empty seed uses the browser's random generator. The simulator also runs
-in TypeScript if the browser blocks WebAssembly.
+Try [two million seeded throws in Blood](https://majkey25.github.io/buffoncalc/?N=2000000&t=10&l=7&seed=5&engine=blood&fast=1).
+You should see 890,451 crossings. Use `engine=ts` or `engine=rust` to compare
+the same run. Rust remains the default. An empty seed uses the browser's
+random generator. TypeScript also handles browsers that block WebAssembly.
+
+The simulator accepts up to 50 million throws. Above one million, the hosted
+page runs animated batches in a worker. Local files and pages that block
+workers use smaller groups on the page. The optional `fast=1` parameter
+groups up to 20 chart samples per frame. Step mode still shows each throw.
 
 ## Build and test
 

@@ -28,8 +28,42 @@ jobs:
         with:
           path: dist
 
+  blood:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.23 in the temporary runner directory
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --proto '=https' \
+            https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o blood.tar.gz
+          echo '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  blood.tar.gz' | sha256sum --check
+          mkdir compiler
+          tar -xzf blood.tar.gz -C compiler
+          echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
+      - name: Check draw order and batch boundaries across generated seeds
+        working-directory: engine
+        run: |
+          blood check
+          blood lint
+          blood test --engine vm
+          blood test --engine vm --fuzz 256 -k "a batch"
+      - name: Reproduce the shipped WebAssembly module
+        run: |
+          llvm="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [[ ! -x "$llvm/wasm-ld" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          fi
+          export BLOOD_CC="$llvm/clang" BLOOD_WASM_LD="$llvm/wasm-ld" BLOOD_CPU=generic
+          cd engine
+          blood build --emit cdylib --target wasm32 --release -o blood.wasm
+          git show HEAD:engine/blood.wasm | cmp - blood.wasm
+
   deploy:
-    needs: verify
+    needs: [verify, blood]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

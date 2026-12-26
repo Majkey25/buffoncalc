@@ -1,0 +1,32 @@
+namespace buffon
+
+test "Mulberry32 wraps and preserves the four draws for seed 1" {
+  let state: u32 = 1
+  assert mulberry32(mut state) * 4294967296.0 == 2693262067.0
+  assert mulberry32(mut state) * 4294967296.0 == 11749833.0
+  assert mulberry32(mut state) * 4294967296.0 == 2265367787.0
+  assert mulberry32(mut state) * 4294967296.0 == 4213581821.0
+}
+
+test "a batch can skip hidden coordinates without moving the next needle" (seed: u64, mut tape: std.Tape) {
+  let initial = tape.pick(4294967296).to_u32()
+  let start = tape.pick(50000000).to_u32()
+  let hidden = tape.pick(12).to_u32()
+  let sampled = initial
+  advance(mut sampled, start * 4)
+  let skipped = sampled
+  for _ in 0..hidden {
+    let theta = mulberry32(mut sampled)
+    let x = mulberry32(mut sampled)
+    assert mulberry32(mut skipped) == theta
+    assert mulberry32(mut skipped) == x
+    let _ = mulberry32(mut sampled)
+    let _ = mulberry32(mut sampled)
+    skip_position(mut skipped)
+  }
+  let resumed = initial
+  advance(mut resumed, (start + hidden) * 4)
+  assert sampled == skipped && skipped == resumed
+  let next = mulberry32(mut resumed)
+  assert next >= 0.0 && next < 1.0 && next == mulberry32(mut skipped)
+}
