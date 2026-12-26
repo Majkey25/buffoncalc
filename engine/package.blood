@@ -1,0 +1,9 @@
+Package {
+    name: "buffon"
+    src: "."
+    entry: "buffon.crossings"
+    deps: []
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["crossings"] }
+}

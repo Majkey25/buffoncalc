@@ -1,0 +1,23 @@
+namespace buffon;
+
+@overflow(wrap)
+priv fn uniform(a: u32) -> f64 {
+    let x = (a ^ (a >> 15)) * (a | 1)
+    x = x ^ (x + (x ^ (x >> 7)) * (x | 61))
+    (x ^ (x >> 14)).to_f64() / 4294967296.0
+}
+
+@export("crossings")
+@overflow(wrap)
+pub fn crossings(seed: u32, count: u32, t: f64, l: f64) -> u32 {
+    let step: u32 = 0x6d2b79f5
+    let a = seed
+    let hits: u32 = 0
+    for i: u32 in 0..count {
+        let theta = uniform(a + step) * 1.5707963267948966
+        let x = uniform(a + 2 * step) * (t / 2.0)
+        if x <= (l / 2.0) * std.f64.sin(theta) { hits += 1 }
+        a += 4 * step
+    }
+    hits
+}

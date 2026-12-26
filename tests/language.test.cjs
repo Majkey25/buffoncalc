@@ -9,7 +9,7 @@ test('switching languages preserves a paused step and the seeded sequence', asyn
   t.after(() => browser.close());
   const page = await browser.newPage({ hasTouch: true });
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
-  await page.goto(new URL('../index.html?N=2&seed=1', pathToFileURL(__filename)).href);
+  await page.goto(new URL('../dist/index.html?N=2&seed=1', pathToFileURL(__filename)).href);
   await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
   // Each jump fires just one animation frame, even in delayed step mode.
   const nextFrame = () => page.clock.fastForward(1000);

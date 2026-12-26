@@ -1,6 +1,6 @@
 # BuffonCalc
 
-[Run the experiment](https://majkey25.github.io/buffoncalc/) · [Simulation code](app.js) · [Tests](tests/)
+[Run the experiment](https://majkey25.github.io/buffoncalc/) · [Simulation code](src/app.ts) · [Tests](tests/)
 
 Drop needles onto parallel lines and estimate how often they cross. Set the needle length and line spacing to the same value. About **64 out of 100** throws should cross a line in the long run. A single batch of 100 can look quite different.
 
@@ -24,7 +24,21 @@ The crossing test is `x <= (l / 2) * sin(theta)`. The canvas shows individual th
 
 Choose a seed, record the length, spacing and throw count, then restart with the same settings. Compare the final counts. Switch between Czech and English to read the explanations in either language.
 
-Open [index.html](index.html) directly in a browser. Chart.js is [vendored locally](vendor/README.md). With Playwright and Chromium available, run `node --test tests/*.test.cjs`.
+Try [one million throws in fast mode](https://majkey25.github.io/buffoncalc/?N=1000000&seed=42&fast=1).
+The optional `fast=1` parameter groups 20 chart samples per animation frame.
+Step mode still shows each throw. Use `engine=ts` or `engine=blood` to compare
+the TypeScript and experimental Blood counters with the default Rust counter.
+An empty seed uses the browser's random generator. The simulator also runs
+in TypeScript if the browser blocks WebAssembly.
+
+## Build and test
+
+Use Node.js 24 and run `npm ci`, `npx playwright install chromium` and
+`npm test`. To build without testing, run `npm run build`. Open
+`dist/index.html` directly or serve the entire `dist` directory. Solid 2
+updates the interface. [Chart.js](vendor/README.md) and both
+[WebAssembly modules](engine/README.md) are local. GitHub Pages publishes
+the tested directory from Actions on pushes to main.
 
 [MIT license](LICENSE) · [Privacy and terms](legal.html)
 

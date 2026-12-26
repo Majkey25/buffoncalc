@@ -1,0 +1,17 @@
+{
+  "name": "buffoncalc",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "test": "npm run build && node --test --test-concurrency=1 tests/*.test.cjs"
+  },
+  "dependencies": {
+    "solid-js": "2.0.6"
+  },
+  "devDependencies": {
+    "chart.js": "4.6.1",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
+    "typescript": "7.1.2"
+  }
+}
