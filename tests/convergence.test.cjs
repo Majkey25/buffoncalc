@@ -9,7 +9,7 @@ test('only defined π estimates contribute to the π charts and convergence slop
   t.after(() => browser.close());
   const page = await browser.newPage();
   // Seed 5 gives two misses followed by two hits. With 2l/t = 1, π_hat = N/K.
-  await page.goto(new URL('../index.html?t=10&l=5&N=2&seed=5', pathToFileURL(__filename)).href);
+  await page.goto(new URL('../dist/index.html?t=10&l=5&N=2&seed=5', pathToFileURL(__filename)).href);
   const start = page.locator('#startBtn:enabled');
   await start.click();
   await start.waitFor();
