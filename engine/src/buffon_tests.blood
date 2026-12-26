@@ -1,0 +1,9 @@
+namespace buffon
+
+test "Mulberry32 wraps and preserves the four draws for seed 1" {
+  let state: u32 = 1
+  assert mulberry32(mut state) * 4294967296.0 == 2693262067.0
+  assert mulberry32(mut state) * 4294967296.0 == 11749833.0
+  assert mulberry32(mut state) * 4294967296.0 == 2265367787.0
+  assert mulberry32(mut state) * 4294967296.0 == 4213581821.0
+}

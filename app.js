@@ -34,6 +34,8 @@
   };
 
   const maxVisualNeedles = 250;
+  const moduleCode = typeof buffonWasm === 'string' ? buffonWasm : null;
+  const simulateBatch = createSimulator(moduleCode);
   const targetAnimationFrames = 200;
   const observeChartVisibility = typeof IntersectionObserver === 'function';
   const visibleCharts = new WeakSet();
@@ -276,7 +278,6 @@
     N_done: 0,
     K: 0,
     lastThrow: null,
-    rng: Math.random,
     rafId: null,
     charts: { piChart: null, errorChart: null, ciWidthChart: null, pDiffChart: null, convChart: null },
     series: emptySeries(),
@@ -287,8 +288,7 @@
     stepMode: false,
     stepDelayMs: 550,
     lastStepTs: 0,
-    needleTrail: [],
-    needleTrailCursor: 0
+    needleTrail: []
   };
 
   const dom = {
@@ -384,7 +384,7 @@
     let nVal = Math.trunc(Number.parseFloat(dom.nInput.value)); if (!Number.isFinite(nVal)) nVal = defaults.N;
     const tClamped = clamp(tVal, 0.0001, Number.MAX_SAFE_INTEGER);
     const lClamped = clamp(lVal, 0.0001, Number.MAX_SAFE_INTEGER);
-    const nClamped = clamp(nVal, 1, 1000000);
+    const nClamped = clamp(nVal, 1, Number(dom.nInput.max));
     if (tVal !== tClamped || lVal !== lClamped || nVal !== nClamped) changed = true;
 
     let seed = null;
@@ -415,25 +415,6 @@
     if (!useExtendedFormula) return null;
     const r = lVal / tVal;
     return clamp((2 / Math.PI) * (r - Math.sqrt(r * r - 1) + Math.acos(tVal / lVal)), 0, 1);
-  }
-
-  function mulberry32(seed) {
-    let a = seed >>> 0;
-    return function rand() {
-      a += 0x6D2B79F5;
-      let x = a;
-      x = Math.imul(x ^ (x >>> 15), x | 1);
-      x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
-      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  const makeRng = (seed) => (seed === null ? Math.random : mulberry32(seed));
-
-  function simulateThrow(tVal, lVal, rand) {
-    const theta = rand() * (Math.PI / 2);
-    const x = rand() * (tVal / 2);
-    return { theta, x, intersect: x <= (lVal / 2) * Math.sin(theta) };
   }
 
   function computeMetrics() {
@@ -581,8 +562,6 @@
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   }
 
-  function buildNeedleRecord(throwData, rand) { return { ...throwData, sideRand: rand(), cxRand: rand() }; }
-
   function buildNeedleEndpoints(throwData, params, w, h) {
     const spacing = Math.max(38, h / 4.4);
     const scale = spacing / params.t;
@@ -615,8 +594,8 @@
 
     let throwData = state.lastThrow;
     if (!throwData && state.params.showSinglePreview && !state.running) {
-      const previewRng = makeRng(state.params.seed === null ? null : state.params.seed + 777);
-      throwData = buildNeedleRecord(simulateThrow(state.params.t, state.params.l, previewRng), previewRng);
+      const { t, l, seed } = state.params;
+      throwData = simulateBatch({ t, l, seed: seed === null ? null : seed + 777 }, 0, 1, 1).needles[0];
     }
 
     if (!throwData) {
@@ -663,16 +642,6 @@
     dom.stepExplain.textContent = message;
   }
 
-  function retainNeedleForVisualization(needle) {
-    if (!state.showNeedleTrail) return;
-    if (state.needleTrail.length < maxVisualNeedles) {
-      state.needleTrail.push(needle);
-      return;
-    }
-    state.needleTrail[state.needleTrailCursor] = needle;
-    state.needleTrailCursor = (state.needleTrailCursor + 1) % maxVisualNeedles;
-  }
-
   function sampleChartsIfNeeded(force = false) {
     const sampleDue = state.N_done - state.lastChartSample >= state.chartStep;
     if ((force || sampleDue || state.N_done === state.params.N) && state.lastChartSample !== state.N_done) {
@@ -690,7 +659,14 @@
     else state.chartStep = 50;
   }
 
+  let worker = null;
+  function stopWorker() {
+    worker?.terminate();
+    worker = null;
+  }
+
   function stopSimulation() {
+    stopWorker();
     if (state.rafId !== null) { cancelAnimationFrame(state.rafId); state.rafId = null; }
     state.running = false; state.paused = false; setRunButtons();
   }
@@ -698,7 +674,43 @@
   function runAnimated() {
     state.running = true; state.paused = false; state.lastStepTs = 0;
     setRunButtons(); setStatus('runAnimated'); updateStepExplanation();
+    function finishBatch({ count, hits, needles }) {
+      state.N_done += count;
+      state.K += hits;
+      state.lastThrow = needles[needles.length - 1];
+      if (state.showNeedleTrail) {
+        const first = state.N_done - needles.length;
+        for (let i = 0; i < needles.length; i++) {
+          state.needleTrail[(first + i) % maxVisualNeedles] = needles[i];
+        }
+      }
+      if (state.stepMode) updateStepExplanation();
+      sampleChartsIfNeeded(false); refreshOutputs(); drawVisualization(); state.rafId = requestAnimationFrame(tick);
+    }
+
+    // At most one batch is in flight. A pause or reset discards its reply.
+    if (state.params.N > 1_000_000 && !state.stepMode && location.protocol !== 'file:' && typeof Worker === 'function') {
+      try {
+        const active = new Worker('engine/simulation.js');
+        worker = active;
+        active.onmessage = ({ data }) => {
+          if (worker === active) finishBatch(data);
+        };
+        active.onerror = event => {
+          if (worker !== active) return;
+          event.preventDefault();
+          stopWorker();
+          if (state.rafId === null) state.rafId = requestAnimationFrame(tick);
+        };
+        active.postMessage(moduleCode);
+      } catch {
+        // A sandboxed page can forbid workers. Use smaller batches below.
+        stopWorker();
+      }
+    }
+
     const tick = (ts) => {
+      state.rafId = null;
       if (!state.running || state.paused) return;
       const remaining = state.params.N - state.N_done;
       if (remaining <= 0) {
@@ -713,20 +725,20 @@
         state.lastStepTs = ts; chunk = 1;
       }
 
-      chunk = Math.min(remaining, chunk);
-      for (let i = 0; i < chunk; i += 1) {
-        const th = buildNeedleRecord(simulateThrow(state.params.t, state.params.l, state.rng), state.rng);
-        state.N_done += 1; if (th.intersect) state.K += 1; state.lastThrow = th; retainNeedleForVisualization(th);
+      const count = Math.min(remaining, chunk, worker ? Infinity : 50_000);
+      const keep = state.showNeedleTrail ? maxVisualNeedles : 1;
+      if (worker) {
+        worker.postMessage({ params: state.params, start: state.N_done, count, keep });
+      } else {
+        finishBatch({ count, ...simulateBatch(state.params, state.N_done, count, keep) });
       }
-      if (state.stepMode) updateStepExplanation();
-      sampleChartsIfNeeded(false); refreshOutputs(); drawVisualization(); state.rafId = requestAnimationFrame(tick);
     };
     state.rafId = requestAnimationFrame(tick);
   }
 
   function resetForNewRun() {
     stopSimulation();
-    state.N_done = 0; state.K = 0; state.lastThrow = null; state.lastStepTs = 0; state.needleTrail = []; state.needleTrailCursor = 0; state.lastChartSample = 0;
+    state.N_done = 0; state.K = 0; state.lastThrow = null; state.lastStepTs = 0; state.needleTrail = []; state.lastChartSample = 0;
     state.series = emptySeries();
     updateCharts(); refreshOutputs(); updateStepExplanation();
   }
@@ -790,19 +802,18 @@
     if (q.has('seed')) dom.seedInput.value = q.get('seed');
   }
 
-  function onStart() { resetForNewRun(); state.params = parseAndClampInputs(); configureChartDensity(); state.rng = makeRng(state.params.seed); setRunButtons(); refreshOutputs(); drawVisualization(); runAnimated(); }
+  function onStart() { resetForNewRun(); state.params = parseAndClampInputs(); configureChartDensity(); setRunButtons(); refreshOutputs(); drawVisualization(); runAnimated(); }
   function onPauseResume() {
     if (!state.running) return;
     state.paused = !state.paused; setRunButtons();
-    if (state.paused) { if (state.rafId !== null) cancelAnimationFrame(state.rafId); state.rafId = null; setStatus('paused'); }
+    if (state.paused) { stopWorker(); if (state.rafId !== null) cancelAnimationFrame(state.rafId); state.rafId = null; setStatus('paused'); }
     else { setStatus('resumed'); runAnimated(); }
   }
-  function onReset() { setStatus('resetDone'); state.params = parseAndClampInputs(); configureChartDensity(); state.rng = makeRng(state.params.seed); resetForNewRun(); drawVisualization(); }
+  function onReset() { setStatus('resetDone'); state.params = parseAndClampInputs(); configureChartDensity(); resetForNewRun(); drawVisualization(); }
   function onExperimentConfigChange() {
     setStatus('resetDone');
     state.params = parseAndClampInputs();
     configureChartDensity();
-    state.rng = makeRng(state.params.seed);
     resetForNewRun();
     drawVisualization();
   }
@@ -844,7 +855,6 @@
     prefillFromQuery();
     state.params = parseAndClampInputs();
     configureChartDensity();
-    state.rng = makeRng(state.params.seed);
     initCharts();
     initLanguage();
     bindEvents();

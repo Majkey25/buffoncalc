@@ -1,0 +1,7 @@
+Package {
+  name: "buffon",
+  ffi: Ffi {
+    symbols: ["simulate", "sine", "random", "needle"],
+    common: Link { ld_flags: ["--allow-undefined"] },
+  },
+}

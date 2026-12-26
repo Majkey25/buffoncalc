@@ -1,0 +1,42 @@
+namespace buffon
+
+// Use the browser's Math.sin so even throws exactly on a line agree with JS.
+pub extern service Browser {
+  fn sine(angle: f64) -> f64 = "sine"
+  fn random() -> f64 = "random"
+  fn needle(theta: f64, x: f64, hit: u32, side: f64, center: f64) = "needle"
+}
+
+@overflow(wrap)
+priv fn mulberry32(mut state: u32) -> f64 {
+  state += 0x6d2b79f5
+  let x = state
+  x = (x ^ (x >> 15)) * (x | 1)
+  x ^= x + ((x ^ (x >> 7)) * (x | 61))
+  (x ^ (x >> 14)).to_f64() / 4294967296.0
+}
+
+priv fn draw(mut state: u32, seeded: bool) -> f64 needs { Browser } {
+  if seeded { mulberry32(mut state) } else { Browser.random() }
+}
+
+@export("simulate")
+pub fn simulate(spacing: f64, length: f64, seed: u32, seeded: u32, count: u32, keep: u32) -> u32 needs { Browser } {
+  let state = seed
+  let hits: u32 = 0
+  let i: u32 = 0
+  while i < count {
+    let theta = draw(mut state, seeded != 0) * 1.5707963267948966
+    let x = draw(mut state, seeded != 0) * (spacing / 2.0)
+    let hit: u32 = if x <= (length / 2.0) * Browser.sine(theta) { 1 } else { 0 }
+    hits += hit
+    // Two additional draws position each needle, even when its trail is hidden.
+    let side = draw(mut state, seeded != 0)
+    let center = draw(mut state, seeded != 0)
+    if count - i <= keep {
+      Browser.needle(theta, x, hit, side, center)
+    }
+    i += 1
+  }
+  hits
+}
