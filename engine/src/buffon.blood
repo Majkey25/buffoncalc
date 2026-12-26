@@ -6,10 +6,6 @@ pub extern service Browser {
   fn needle(theta: f64, x: f64, hit: u32, side: f64, center: f64) = "needle"
 }
 
-pub extern service Entropy {
-  fn random() -> f64 = "random"
-}
-
 priv type Hit = u32 where self <= 1
 
 @overflow(wrap)
@@ -32,30 +28,23 @@ priv fn mulberry32(mut state: u32) -> f64 {
   (x ^ (x >> 14)).to_f64() / 4294967296.0
 }
 
-priv fn draw(mut state: u32, seeded: bool) -> f64 needs { Entropy } {
-  if seeded { mulberry32(mut state) } else { Entropy.random() }
-}
-
-@export("simulate")
-pub fn simulate(spacing: f64, length: f64, seed: u32, seeded: u32, count: u32, keep: u32) -> u32 needs { Browser, Entropy } {
+@export("simulate_seeded")
+pub fn simulate(spacing: f64, length: f64, seed: u32, count: u32, keep: u32) -> u32 needs { Browser } {
   let state = seed
   let hits: u32 = 0
   let remaining = count
   while remaining > 0 {
-    let theta = draw(mut state, seeded != 0) * 1.5707963267948966
-    let x = draw(mut state, seeded != 0) * (spacing / 2.0)
+    let theta = mulberry32(mut state) * 1.5707963267948966
+    let x = mulberry32(mut state) * (spacing / 2.0)
     let hit: Hit = if x <= (length / 2.0) * Browser.sine(theta) { 1 } else { 0 }
     hits += hit
-    // Hidden seeded needles need the same two state advances, but no mixing.
+    // Hidden needles need the same two state advances, but no mixing.
     if remaining <= keep {
-      let side = draw(mut state, seeded != 0)
-      let center = draw(mut state, seeded != 0)
+      let side = mulberry32(mut state)
+      let center = mulberry32(mut state)
       Browser.needle(theta, x, hit, side, center)
-    } else if seeded != 0 {
-      skip_position(mut state)
     } else {
-      let _ = Entropy.random()
-      let _ = Entropy.random()
+      skip_position(mut state)
     }
     remaining -= 1
   }

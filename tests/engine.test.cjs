@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = name => fs.readFileSync(path.join(__dirname, '..', 'engine', name), 'utf8');
 
 function engine({ blocked = false, random = Math.random, trap = false } = {}) {
-  let calls = 0;
+  let calls = 0, loads = 0;
   const context = vm.createContext({
     atob,
     Math: { sin: Math.sin, PI: Math.PI, imul: Math.imul, random },
@@ -15,10 +15,11 @@ function engine({ blocked = false, random = Math.random, trap = false } = {}) {
       Module: WebAssembly.Module,
       Instance: class {
         constructor(module, imports) {
+          loads++;
           const wasm = new WebAssembly.Instance(module, imports).exports;
-          this.exports = { ...wasm, simulate(...args) {
+          this.exports = { ...wasm, simulate_seeded(...args) {
             calls++;
-            const result = wasm.simulate(...args);
+            const result = wasm.simulate_seeded(...args);
             if (trap) throw new WebAssembly.RuntimeError('test trap');
             return result;
           } };
@@ -28,7 +29,7 @@ function engine({ blocked = false, random = Math.random, trap = false } = {}) {
   });
   vm.runInContext(source('wasm.js'), context);
   const run = vm.runInContext(source('simulation.js') + '\ncreateSimulator(buffonWasm)', context);
-  return { batch: (...args) => structuredClone(run(...args)), calls: () => calls };
+  return { batch: (...args) => structuredClone(run(...args)), calls: () => calls, loads: () => loads };
 }
 
 test('Blood matches the original JS sequence including negative seeds and trail draws', () => {
@@ -63,12 +64,14 @@ test('the previous one-million-throw limit has an exact seeded reference', () =>
 
 test('unseeded trials call Math.random four times per throw and include equality', () => {
   const draws = [0, 0, .1, .2, 0, .01, .3, .4];
-  const blood = engine({ random: () => draws.shift() });
-  assert.deepEqual(blood.batch({ t: 10, l: 10, seed: null }, 0, 2, 1), { hits: 1, needles: [{
+  const simulator = engine({ random: () => draws.shift() });
+  assert.deepEqual(simulator.batch({ t: 10, l: 10, seed: null }, 0, 2, 1), { hits: 1, needles: [{
     theta: 0, x: .05, intersect: false, sideRand: .3, cxRand: .4
   }] });
   assert.equal(draws.length, 0);
-  assert.equal(blood.calls(), 1);
+  assert.equal(simulator.loads(), 0);
+  simulator.batch({ t: 10, l: 10, seed: 0 }, 0, 1, 1);
+  assert.equal(simulator.calls(), 1);
 });
 
 test('a trap discards partial output and resumes the seeded sequence in JS', () => {
@@ -96,4 +99,25 @@ test('large runs keep the same results across worker and JS batch sizes', () => 
   assert.equal(js.hits, 636019);
   assert.equal(replies.reduce((sum, reply) => sum + reply.hits, 0), js.hits);
   assert.deepEqual(structuredClone(replies.at(-1).needles), js.needles);
+});
+
+test('the unseeded worker consumes all four draws even for hidden needles', () => {
+  const replies = [];
+  const context = vm.createContext({ WorkerGlobalScope: class {}, postMessage: reply => replies.push(reply) });
+  vm.runInContext(`
+    let draws = 0;
+    const stream = [0, 0, .1, .2, 0, .1, .3, .4];
+    Math.random = () => stream[draws++ % stream.length];
+  `, context);
+  vm.runInContext(source('simulation.js'), context);
+  context.onmessage({ data: null });
+  const params = { t: 10, l: 7, seed: null };
+  for (const [start, count] of [[0, 250_000], [250_000, 1]]) {
+    context.onmessage({ data: { params, start, count, keep: 1 } });
+  }
+  assert.equal(vm.runInContext('draws', context), 1_000_004);
+  assert.deepEqual(structuredClone(replies), [
+    { count: 250_000, hits: 125_000, needles: [{ theta: 0, x: .5, intersect: false, sideRand: .3, cxRand: .4 }] },
+    { count: 1, hits: 1, needles: [{ theta: 0, x: 0, intersect: true, sideRand: .1, cxRand: .2 }] }
+  ]);
 });

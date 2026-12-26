@@ -14,10 +14,10 @@ function createSimulator(code) {
       const bytes = Uint8Array.fromBase64?.(code) ?? Uint8Array.from(atob(code), c => c.charCodeAt(0));
       const module = new WebAssembly.Module(bytes);
       const instance = new WebAssembly.Instance(module, {
-        env: { sine: Math.sin, random: Math.random, needle: record }
+        env: { sine: Math.sin, needle: record }
       });
       instance.exports.__wasm_call_ctors?.();
-      return instance.exports.simulate;
+      return instance.exports.simulate_seeded ?? null;
     } catch {
       // Some browsers and content policies disable WebAssembly.
       return null;
@@ -35,23 +35,27 @@ function createSimulator(code) {
     };
   }
 
-  let simulate = load();
+  let simulate;
   return function batch({ t, l, seed }, start, count, keep) {
-    // Each throw advances Mulberry32 four times. Deriving its starting state
-    // from the throw index also lets the fallback resume a paused run.
-    const initial = seed === null ? 0 : seed + Math.imul(start * 4, increment);
     needles = [];
-    if (simulate) {
-      try {
-        const hits = simulate(t, l, initial, seed !== null, count, keep);
-        return { hits, needles };
-      } catch {
-        simulate = null;
-        needles = [];
+    // Four calls to Math.random per throw are cheaper inside JavaScript.
+    let rand = Math.random;
+    if (seed !== null) {
+      // Derive the seed at this throw so the fallback can resume any batch.
+      const initial = seed + Math.imul(start * 4, increment);
+      if (simulate === undefined) simulate = load();
+      if (simulate) {
+        try {
+          const hits = simulate(t, l, initial, count, keep);
+          return { hits, needles };
+        } catch {
+          simulate = null;
+          needles = [];
+        }
       }
+      rand = mulberry32(initial);
     }
 
-    const rand = seed === null ? Math.random : mulberry32(initial);
     let hits = 0;
     for (let i = 0; i < count; i++) {
       const theta = rand() * (Math.PI / 2);
@@ -65,8 +69,8 @@ function createSimulator(code) {
   };
 }
 
-// The first worker message supplies the same module the page uses. All later
-// messages contain a single batch, so file URLs and workers need no fetches.
+// The first message supplies the seeded module or null. Each later message
+// requests one batch, with no additional fetches.
 if (typeof WorkerGlobalScope !== 'undefined') {
   globalThis.onmessage = ({ data: code }) => {
     const batch = createSimulator(code);

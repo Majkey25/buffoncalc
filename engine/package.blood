@@ -1,7 +1,7 @@
 Package {
   name: "buffon",
   ffi: Ffi {
-    symbols: ["simulate", "sine", "random", "needle"],
+    symbols: ["simulate_seeded", "sine", "needle"],
     common: Link { ld_flags: ["--allow-undefined"] },
   },
 }

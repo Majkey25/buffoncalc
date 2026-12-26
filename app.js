@@ -702,7 +702,7 @@
           stopWorker();
           if (state.rafId === null) state.rafId = requestAnimationFrame(tick);
         };
-        active.postMessage(moduleCode);
+        active.postMessage(state.params.seed === null ? null : moduleCode);
       } catch {
         // A sandboxed page can forbid workers. Use smaller batches below.
         stopWorker();
