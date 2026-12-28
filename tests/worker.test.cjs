@@ -27,6 +27,7 @@ test('grouped Blood samples and visible needles match ungrouped TypeScript', () 
     for (const l of [0.0001, 7, 10, 23, Number.MAX_SAFE_INTEGER]) {
       const frame = { t: 10, l, seed, start: 0, end: 5123, chunk: 500, keep: 250 };
       const { samples, needles } = simulate(frame);
+      assert.deepEqual(fallback(frame), { samples, needles });
       const original = fallback({ ...frame, keep: frame.end, chunk: frame.end });
       assert.deepEqual(needles, original.needles.slice(-250));
       let start = 0;
