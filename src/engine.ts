@@ -16,18 +16,15 @@ function loadCounter(bytes: Uint8Array<ArrayBuffer>): Count | undefined {
   }
 }
 
-// Each throw consumes four Mulberry32 draws, including the two drawing coordinates.
+// Each seeded throw owns four positions, including the two drawing coordinates.
+const STEP = 0x6d2b79f5;
 const advanceSeed = (seed: number, throws: number) =>
-  (seed + Math.imul(throws, 4 * 0x6d2b79f5)) >>> 0;
+  (seed + Math.imul(throws, 4 * STEP)) >>> 0;
 
-function mulberry32(seed: number) {
-  let a = seed >>> 0;
-  return function rand() {
-    a = (a + 0x6D2B79F5) >>> 0;
-    let x = Math.imul(a ^ (a >>> 15), a | 1);
-    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-  };
+function mulberry32(a: number) {
+  let x = Math.imul(a ^ (a >>> 15), a | 1);
+  x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
 }
 
 export function createSimulator(bytes?: Uint8Array<ArrayBuffer>) {
@@ -57,16 +54,17 @@ export function createSimulator(bytes?: Uint8Array<ArrayBuffer>) {
           }
         }
       }
-      if (i < limit) {
-        const rand = seed === null ? Math.random : mulberry32(advanceSeed(seed, i));
-        for (; i < limit; i++) {
-          const theta = rand() * (Math.PI / 2);
-          const x = rand() * (t / 2);
-          const intersect = x <= (l / 2) * Math.sin(theta);
-          if (intersect) hits++;
-          const sideRand = rand(), cxRand = rand();
-          if (i >= visible) needles.push({ theta, x, intersect, sideRand, cxRand });
-        }
+      for (; i < limit; i++) {
+        const base = seed === null ? 0 : advanceSeed(seed, i);
+        const theta = (seed === null ? Math.random() : mulberry32(base + STEP)) * (Math.PI / 2);
+        const x = (seed === null ? Math.random() : mulberry32(base + 2 * STEP)) * (t / 2);
+        const intersect = x <= (l / 2) * Math.sin(theta);
+        if (intersect) hits++;
+        // Math.random is stateful. Only the seeded generator can skip hidden coordinates.
+        if (seed !== null && i < visible) continue;
+        const sideRand = seed === null ? Math.random() : mulberry32(base + 3 * STEP);
+        const cxRand = seed === null ? Math.random() : mulberry32(base + 4 * STEP);
+        if (i >= visible) needles.push({ theta, x, intersect, sideRand, cxRand });
       }
       samples.push({ count: limit - from, hits });
     }
